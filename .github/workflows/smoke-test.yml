@@ -21,7 +21,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install --no-audit
+        run: npm ci --no-audit --no-fund
 
       - name: Assume AWS role (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
