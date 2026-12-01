@@ -35,7 +35,7 @@ async function main(): Promise<void> {
     throw new Error(`No log groups with prefix ${prefix}`);
   }
 
-  const target = names.find((n) => n.includes('chat')) ?? names[0];
+  const target = names.find((n) => n.includes('chatlambda')) ?? names[0];
   const events = await logs.send(
     new FilterLogEventsCommand({ logGroupName: target, filterPattern: 'ERROR', limit: 3 })
   );
