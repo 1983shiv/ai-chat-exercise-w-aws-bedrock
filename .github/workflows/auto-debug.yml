@@ -1,0 +1,176 @@
+name: Auto Debug (Claude)
+
+on:
+  schedule:
+    - cron: '17 3 * * *'   # 03:17 UTC daily: off-peak and off the busy :00 mark
+  workflow_dispatch:
+    inputs:
+      lookback_hours:
+        description: 'Hours of CloudWatch logs to scan'
+        required: false
+        default: '24'
+      dry_run:
+        description: 'Collect and deduplicate only; do not call the AI or open PRs'
+        type: boolean
+        default: false
+
+# One run at a time; never cancel a run mid-flight.
+concurrency:
+  group: auto-debug
+  cancel-in-progress: false
+
+env:
+  AI_PROVIDER: ${{ vars.AI_PROVIDER || 'anthropic' }}
+  CLAUDE_MODEL: ${{ vars.AI_MODEL || 'claude-sonnet-5-5' }}
+  MAX_ISSUES: '3'
+  MAX_CHARS_PER_ISSUE: '6000'
+
+jobs:
+  collect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write   # OIDC to AWS
+      contents: read
+    outputs:
+      count: ${{ steps.collect.outputs.count }}
+      fingerprints: ${{ steps.collect.outputs.fingerprints }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Assume AWS role (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+
+      - name: Collect and deduplicate errors
+        id: collect
+        env:
+          LOOKBACK_HOURS: ${{ inputs.lookback_hours || '24' }}
+        run: npx tsx scripts/collect-errors.ts
+
+      - name: Upload error reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: error-reports
+          path: .auto-debug
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: ignore
+
+  fix:
+    needs: collect
+    if: needs.collect.outputs.count != '0' && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write        # push the fix branch
+      pull-requests: write   # open the PR
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        fingerprint: ${{ fromJSON(needs.collect.outputs.fingerprints) }}
+    env:
+      FP: ${{ matrix.fingerprint }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download error reports
+        uses: actions/download-artifact@v4
+        with:
+          name: error-reports
+          path: .auto-debug
+
+      - name: Skip if a PR already exists for this bug
+        id: existing
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const head = `${context.repo.owner}:auto-debug/${process.env.FP}`;
+            const prs = await github.paginate(github.rest.pulls.list, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'all',
+              head,
+              per_page: 100,
+            });
+            core.setOutput('exists', prs.length > 0 ? 'true' : 'false');
+            if (prs.length > 0) {
+              core.notice(`A PR already exists for ${process.env.FP}; skipping.`);
+            }
+            try {
+              await github.rest.issues.createLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                name: 'auto-debug',
+                color: '5319e7',
+                description: 'Opened by the AI auto-debugger',
+              });
+            } catch (err) {
+              core.info('Label already exists');
+            }
+
+      - name: Setup Node
+        if: steps.existing.outputs.exists != 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies and Claude Code
+        if: steps.existing.outputs.exists != 'true'
+        run: |
+          npm ci
+          npm install -g @anthropic-ai/claude-code
+      
+      - name: Ask the AI to analyse and fix
+        if: steps.existing.outputs.exists != 'true'
+        env:
+          ANTHROPIC_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENROUTER_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          if [ "$AI_PROVIDER" = "openrouter" ]; then
+            export ANTHROPIC_BASE_URL="https://openrouter.ai/api"
+            export ANTHROPIC_AUTH_TOKEN="$OPENROUTER_KEY"
+            export ANTHROPIC_API_KEY=""
+            export ANTHROPIC_DEFAULT_HAIKU_MODEL="$CLAUDE_MODEL"
+            export ANTHROPIC_DEFAULT_SONNET_MODEL="$CLAUDE_MODEL"
+            export ANTHROPIC_DEFAULT_OPUS_MODEL="$CLAUDE_MODEL"
+          else
+            export ANTHROPIC_API_KEY="$ANTHROPIC_KEY"
+          fi
+          PROMPT="$(cat .github/auto-debug/prompt.md; echo; echo "ERROR_REPORT: .auto-debug/issues/${FP}.md")"
+          claude -p "$PROMPT" --model "$CLAUDE_MODEL" --max-turns 20 --permission-mode acceptEdits --allowedTools "Read,Glob,Grep,Edit,Write,Bash(npx tsc:*)" --output-format json > ".auto-debug/claude-${FP}.json"
+
+      - name: Check the result (guardrails)
+        id: guard
+        if: steps.existing.outputs.exists != 'true'
+        run: npx tsx scripts/guard.ts
+
+      - name: Open pull request
+        if: steps.guard.outputs.create_pr == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: auto-debug/${{ matrix.fingerprint }}
+          base: main
+          commit-message: 'fix(auto-debug): ${{ steps.guard.outputs.title }} [${{ matrix.fingerprint }}]'
+          title: 'fix: ${{ steps.guard.outputs.title }}'
+          body-path: .auto-debug/pr-final.md
+          labels: auto-debug
+          author: 'claude-auto-debugger[bot] <auto-debug@users.noreply.github.com>'
+          committer: 'claude-auto-debugger[bot] <auto-debug@users.noreply.github.com>'
