@@ -6,7 +6,7 @@ export const chat = defineFunction({
     timeoutSeconds: 30,
     memoryMB: 512,
     environment: {
-        LLM_PROVIDER: 'bedrock',
+        LLM_PROVIDER: 'openrouter',
         GEMINI_MODEL: 'gemini-2.5-flash',
         GEMINI_API_KEY: secret('GEMINI_API_KEY'),
         // OPENROUTER_MODEL: 'openai/gpt-4o-mini',

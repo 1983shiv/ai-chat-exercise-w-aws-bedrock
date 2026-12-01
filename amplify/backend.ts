@@ -19,22 +19,32 @@ chatLambda.addToRolePolicy(
   new PolicyStatement({
     effect: Effect.ALLOW,
     actions: ['bedrock:InvokeModel'],
-    // for amazon nova llm
+    resources: [
+      'arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0',
+      `arn:aws:bedrock:*:${account}:inference-profile/global.anthropic.claude-haiku-4-5-20251001-v1:0`,
+    ],
+  })
+);
+
+chatLambda.addToRolePolicy(
+  new PolicyStatement({
+    effect: Effect.ALLOW,
+    actions: ['aws-marketplace:ViewSubscriptions', 'aws-marketplace:Subscribe'],
+    resources: ['*'],
+  })
+);
+
+// for amazon nova llm
     // resources: [
     //   'arn:aws:bedrock:*::foundation-model/amazon.nova-micro-v1:0',
     //   `arn:aws:bedrock:*:${account}:inference-profile/apac.amazon.nova-micro-v1:0`,
     // ],
 
     // for claude
-    resources: [
-      'arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0',
-      `arn:aws:bedrock:*:${account}:inference-profile/global.anthropic.claude-haiku-4-5-20251001-v1:0`,
-    ],
+
     // global.anthropic.claude-haiku-4-5-20251001-v1:0
     // arn:aws:bedrock:ap-south-1:484907483534:inference-profile/global.anthropic.claude-haiku-4-5-20251001-v1:0
     // inference profile ID
     // apac.amazon.nova-lite-v1:0
     // inference profile ARN
     // arn:aws:bedrock:ap-south-1:484907483534:inference-profile/apac.amazon.nova-lite-v1:0
-  })
-);

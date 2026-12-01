@@ -10,8 +10,8 @@ type Identity = {
 
 export const handler: Schema['chat']['functionHandler'] = async (event, context) => {
   const identity = event.identity as unknown as Identity;
-//   const prompt = (event.arguments.message ?? '').trim();
-  const prompt = event.arguments.message.trim();
+  // const prompt = (event.arguments.message ?? '').trim();
+  const prompt = event.arguments.message!.trim();
 
   if (!prompt) {
     log('WARN', 'empty prompt', { requestId: context.awsRequestId });

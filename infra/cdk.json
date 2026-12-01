@@ -18,7 +18,7 @@
   },
   "context": {
     "githubOwner": "1983shiv",
-    "githubRepo": "ai-chat-exercise-w-aws-bedrock",
+    "githubRepo": "ai-chat-exercise-w-aws-bedrock@1474057533",
     "alertEmail": "1983.shiv@gmail.com",
     "monthlyBudgetUsd": 5,
     "createOidcProvider": true,
