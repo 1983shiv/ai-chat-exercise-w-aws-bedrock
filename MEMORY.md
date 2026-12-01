@@ -1,0 +1,1 @@
+- [Bedrock IAM fix already present](memory/bedrock-iam-policy-already-present.md) — bedrock:InvokeModel policy for the chat Lambda already exists in amplify/backend.ts; production Lambda predates it and needs redeploy
